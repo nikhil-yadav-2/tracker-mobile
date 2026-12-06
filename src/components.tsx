@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { Alert, Pressable, StyleSheet, Text, TextStyle, View, ViewStyle } from 'react-native';
+import { Alert, Pressable, StyleSheet, Text, TextInput, TextStyle, View, ViewStyle } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { getVersion, Item, removeItem, setStatus, startTimer, subscribe, updateItem } from './db';
+import { addItem, chainOf, getVersion, Item, parseMeta, removeItem, setStatus, startTimer, subscribe, trackedMin, updateItem, waitingOn } from './db';
 import { duration, minutesBetween, isoNow, when } from './time';
 import { priorityColor, tagColor, useTheme } from './theme';
 
@@ -136,16 +136,26 @@ const KIND_ICON: Record<string, keyof typeof Ionicons.glyphMap> = {
 export function ItemRow({ item, showWhen = true }: { item: Item; showWhen?: boolean }) {
   const t = useTheme();
   const [open, setOpen] = useState(false);
+  const [stepText, setStepText] = useState<string | null>(null); // "Next step" input, when open
   const done = item.status === 'done' || item.status === 'skipped';
+  const wait = item.kind !== 'log' && !done ? waitingOn(item) : null;
   const blocked = item.status === 'blocked';
   const isLog = item.kind === 'log';
   const whenText = isLog
     ? `${item.start?.slice(11)}${item.end ? '–' + item.end.slice(11) : ' · running'} · ${duration(minutesBetween(item.start!, item.end || isoNow()))}`
     : item.start ? when(item.start) + (item.end ? '–' + item.end.slice(11) : '') : item.due ? 'due ' + when(item.due) : item.remind_at ? when(item.remind_at) : '';
-  const meta = [showWhen && whenText, item.tags && item.tags.split(',').map(x => '#' + x.trim()).join(' '), blocked && 'blocked']
+  const meta = [wait && `🔒 after ${wait.title}`, showWhen && whenText, item.tags && item.tags.split(',').map(x => '#' + x.trim()).join(' '), blocked && 'blocked']
     .filter(Boolean).join('  ·  ');
 
   const toggleDone = () => (isLog ? setOpen(o => !o) : setStatus(item.uid, done ? 'todo' : 'done'));
+  const addStep = () => {
+    const title = (stepText || '').trim();
+    if (!title) return;
+    addItem({ title, kind: 'task', afterUid: item.uid, priority: item.priority, tags: item.tags });
+    setStepText(null);
+    toast(`Next step added: ${title}`);
+  };
+  const chain = open && !isLog ? chainOf(item.uid) : [];
   const del = () => Alert.alert('Delete?', item.title, [{ text: 'Cancel' }, { text: 'Delete', style: 'destructive', onPress: () => removeItem(item.uid) }]);
 
   return (
@@ -177,14 +187,57 @@ export function ItemRow({ item, showWhen = true }: { item: Item; showWhen?: bool
             onPress={() => { startTimer(item.title, item.tags, {}, item.uid); toast(`Tracking ${item.title}`); }} />}
           {!isLog && <Btn icon="flag-outline" label={`P${item.priority}`}
             onPress={() => updateItem(item.uid, { priority: item.priority >= 4 ? 1 : item.priority + 1 })} />}
+          {!isLog && <Btn icon="git-commit-outline" label="Next step" onPress={() => setStepText(stepText === null ? '' : null)} />}
           <Btn icon="trash-outline" kind="danger" onPress={del} />
         </View>
       )}
+      {open && stepText !== null && (
+        <View style={[st.stepRow, { borderColor: t.line }]}>
+          <TextInput autoFocus value={stepText} onChangeText={setStepText} onSubmitEditing={addStep} returnKeyType="done"
+            placeholder={`After "${item.title}", do…`} placeholderTextColor={t.mut}
+            style={{ flex: 1, color: t.fg, fontSize: 15, paddingVertical: 6 }} />
+          <Btn icon="add" label="Add" kind="primary" onPress={addStep} />
+        </View>
+      )}
+      {open && chain.length > 1 && <Timeline chain={chain} current={item.uid} />}
+    </View>
+  );
+}
+
+/** A chain of tasks as a vertical timeline: done ✓, in progress ●, waiting ○. */
+export function Timeline({ chain, current }: { chain: Item[]; current: string }) {
+  const t = useTheme();
+  return (
+    <View style={st.timeline}>
+      <Text style={[st.h, { color: t.mut, marginBottom: 8 }]}>Chain · {chain.filter(i => i.status === 'done').length}/{chain.length} done</Text>
+      {chain.map((i, n) => {
+        const done = i.status === 'done' || i.status === 'skipped';
+        const waiting = !done && !!waitingOn(i);
+        const mins = trackedMin(i.uid);
+        const doneAt = parseMeta(i.meta).done_at as string | undefined;
+        const color = done ? t.ok : waiting ? t.faint : t.acc;
+        const info = done ? [doneAt && `done ${when(doneAt)}`, mins && `${duration(mins)} tracked`]
+          : waiting ? ['waiting'] : [i.status === 'doing' ? 'in progress' : 'up next', mins && `${duration(mins)} so far`];
+        return (
+          <View key={i.uid} style={{ flexDirection: 'row', gap: 10 }}>
+            <View style={{ alignItems: 'center', width: 20 }}>
+              <Ionicons name={done ? 'checkmark-circle' : waiting ? 'ellipse-outline' : 'radio-button-on'} size={20} color={color} />
+              {n < chain.length - 1 && <View style={{ width: 2, flex: 1, minHeight: 14, backgroundColor: t.line }} />}
+            </View>
+            <View style={{ flex: 1, paddingBottom: 10 }}>
+              <Text style={{ color: done ? t.mut : t.fg, fontWeight: i.uid === current ? '700' : '500', fontSize: 14.5 }}>{i.title}</Text>
+              <Text style={{ color: t.mut, fontSize: 12.5 }}>{info.filter(Boolean).join(' · ')}</Text>
+            </View>
+          </View>
+        );
+      })}
     </View>
   );
 }
 
 export const st = StyleSheet.create({
+  stepRow: { flexDirection: 'row', alignItems: 'center', gap: 8, borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 8, paddingBottom: 6 },
+  timeline: { paddingTop: 6, paddingBottom: 4, paddingLeft: 4 },
   card: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 16, paddingHorizontal: 14, paddingVertical: 10, marginBottom: 14 },
   hRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 4, marginBottom: 6 },
   h: { fontSize: 12.5, fontWeight: '700', letterSpacing: 0.8, textTransform: 'uppercase' },

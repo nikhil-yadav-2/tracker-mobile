@@ -7,7 +7,8 @@ import { addMinutes, isoDate, isoNow, minutesBetween } from './time';
 export type Item = {
   uid: string; kind: string; title: string; body: string; status: string; priority: number; tags: string;
   due: string | null; start: string | null; end: string | null; remind_at: string | null; reminded: number;
-  parent_uid: string | null; meta: string; created: string; updated: string; mtime: number; deleted: number; dirty: number;
+  parent_uid: string | null; after_uid: string | null; meta: string; created: string; updated: string; mtime: number;
+  deleted: number; dirty: number;
 };
 
 export const db = SQLite.openDatabaseSync('tracker.db');
@@ -16,10 +17,14 @@ db.execSync(`
   CREATE TABLE IF NOT EXISTS items (
     uid TEXT PRIMARY KEY, kind TEXT NOT NULL DEFAULT 'task', title TEXT NOT NULL, body TEXT DEFAULT '',
     status TEXT DEFAULT 'todo', priority INTEGER DEFAULT 3, tags TEXT DEFAULT '', due TEXT, start TEXT, "end" TEXT,
-    remind_at TEXT, reminded INTEGER DEFAULT 0, parent_uid TEXT, meta TEXT DEFAULT '{}',
+    remind_at TEXT, reminded INTEGER DEFAULT 0, parent_uid TEXT, after_uid TEXT, meta TEXT DEFAULT '{}',
     created TEXT, updated TEXT, mtime INTEGER, deleted INTEGER DEFAULT 0, dirty INTEGER DEFAULT 1);
   CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT);
 `);
+// Columns added after the first release (old phones upgrade in place).
+for (const col of ['after_uid TEXT']) {
+  try { db.execSync(`ALTER TABLE items ADD COLUMN ${col}`); } catch { /* already there */ }
+}
 
 // ---------------------------------------------------------------- tiny reactive store
 
@@ -55,7 +60,7 @@ export const dropLogs = (n: number) => kvSet('logs', JSON.stringify(pendingLogs(
 // ---------------------------------------------------------------- writes
 
 const COLS = ['uid', 'kind', 'title', 'body', 'status', 'priority', 'tags', 'due', 'start', 'end', 'remind_at', 'reminded',
-  'parent_uid', 'meta', 'created', 'updated', 'mtime', 'deleted', 'dirty'] as const;
+  'parent_uid', 'after_uid', 'meta', 'created', 'updated', 'mtime', 'deleted', 'dirty'] as const;
 const q = (c: string) => `"${c}"`;
 
 export function upsertRaw(row: Partial<Item> & { uid: string }) {
@@ -71,6 +76,7 @@ export type NewItem = {
   title: string; kind?: string; body?: string; priority?: number; tags?: string; status?: string;
   due?: string | null; start?: string | null; end?: string | null; durationMin?: number | null;
   remindAt?: string | null; remindBeforeMin?: number | null; parentUid?: string | null; meta?: object;
+  afterUid?: string | null; // chain: this comes after that item
 };
 
 export function addItem(a: NewItem): Item {
@@ -86,6 +92,7 @@ export function addItem(a: NewItem): Item {
     uid: randomUUID().replace(/-/g, ''), kind, title: a.title.trim(), body: a.body || '', priority: a.priority ?? 3,
     status: a.status || (kind === 'log' ? (end ? 'done' : 'doing') : 'todo'), tags: a.tags || '',
     due: a.due ?? null, start: a.start ?? null, end, remind_at: remind, reminded: 0, parent_uid: a.parentUid ?? null,
+    after_uid: a.afterUid ?? null,
     meta: JSON.stringify(a.meta || {}), created: now, updated: now, mtime: Date.now(), deleted: 0, dirty: 1,
   };
   upsertRaw(row);
@@ -93,15 +100,27 @@ export function addItem(a: NewItem): Item {
   return row;
 }
 
+const unlockHooks: ((items: Item[]) => void)[] = [];
+/** Called with the next steps of a chain that just became available (their previous step was finished). */
+export const onUnlock = (fn: (items: Item[]) => void) => unlockHooks.push(fn);
+
 export function updateItem(uid: string, fields: Partial<Item>) {
   const cur = getItem(uid);
   if (!cur) return;
   const next = { ...fields, updated: isoNow(), mtime: Math.max(Date.now(), cur.mtime + 1), dirty: 1 } as Partial<Item>;
   if ('remind_at' in fields) next.reminded = 0;
+  const finished = fields.status === 'done' && cur.status !== 'done';
+  if (finished) next.meta = JSON.stringify({ ...parseMeta(fields.meta ?? cur.meta), done_at: isoNow() });
   // Write the full row: SQLite checks NOT NULL columns (title) on the INSERT part of an upsert.
   upsertRaw({ ...cur, ...next, uid });
   bump();
+  if (finished) {
+    const unlocked = nextSteps(uid).filter(i => i.status !== 'done' && i.status !== 'skipped');
+    if (unlocked.length) unlockHooks.forEach(h => h(unlocked));
+  }
 }
+
+export const parseMeta = (m: string | null | undefined): Record<string, any> => { try { return JSON.parse(m || '{}'); } catch { return {}; } };
 
 export const setStatus = (uid: string, status: string) => updateItem(uid, { status });
 export const removeItem = (uid: string) => updateItem(uid, { deleted: 1 });
@@ -124,7 +143,7 @@ export function listItems(opts: { status?: string[]; kinds?: string[]; query?: s
 export function nextTasks(n = 3, skip: string[] = []): Item[] {
   const today = isoDate();
   return listItems({ kinds: ['task'], status: ['todo', 'doing'] })
-    .filter(t => !skip.includes(t.uid))
+    .filter(t => !skip.includes(t.uid) && !waitingOn(t))
     .sort((a, b) => a.priority - b.priority
       || Number((a.due ?? '9999').slice(0, 10) > today) - Number((b.due ?? '9999').slice(0, 10) > today)
       || Number(a.status !== 'doing') - Number(b.status !== 'doing')
@@ -189,4 +208,44 @@ export function findOpen(name: string): Item | null {
     ?? items.find(i => words.every(w => i.title.toLowerCase().includes(w)))
     ?? items.find(i => words.some(w => w.length > 3 && i.title.toLowerCase().includes(w)))
     ?? null;
+}
+
+// ---------------------------------------------------------------- chains (A -> B -> C)
+
+/** The unfinished previous step this item waits for, or null. */
+export function waitingOn(item: Item): Item | null {
+  if (!item.after_uid) return null;
+  const prev = getItem(item.after_uid);
+  return prev && !prev.deleted && prev.status !== 'done' && prev.status !== 'skipped' ? prev : null;
+}
+
+export const nextSteps = (uid: string) =>
+  db.getAllSync<Item>(`SELECT * FROM items WHERE ${LIVE} AND after_uid=? ORDER BY created`, uid);
+
+/** Minutes of time tracked on an item (timers started from it). */
+export function trackedMin(uid: string): number {
+  const logs = db.getAllSync<Item>(`SELECT * FROM items WHERE ${LIVE} AND kind='log' AND parent_uid=?`, uid);
+  return logs.reduce((sum, l) => sum + minutesBetween(l.start, l.end || isoNow()), 0);
+}
+
+/** Whole chain the item belongs to, first step to last. A single item returns [item]. */
+export function chainOf(uid: string): Item[] {
+  let first = getItem(uid);
+  const seen = new Set<string>();
+  while (first?.after_uid && !seen.has(first.uid)) {
+    seen.add(first.uid);
+    const prev = getItem(first.after_uid);
+    if (!prev || prev.deleted) break;
+    first = prev;
+  }
+  if (!first) return [];
+  const out: Item[] = [], queue = [first], done = new Set<string>();
+  while (queue.length) {
+    const cur = queue.shift()!;
+    if (done.has(cur.uid)) continue;
+    done.add(cur.uid);
+    out.push(cur);
+    queue.push(...nextSteps(cur.uid));
+  }
+  return out;
 }

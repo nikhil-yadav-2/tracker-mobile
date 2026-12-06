@@ -53,7 +53,7 @@ export function extractWhen(input: string, now = new Date()) {
   take(/\b(high priority|important|p2)\b/, () => { priority = 2; });
   take(/\b(low priority|whenever|someday|p4)\b/, () => { priority = 4; });
 
-  take(/\bin (\d+|an?|one|two|three|half an?) (minutes?|mins?|hours?|hrs?)\b/, m => {
+  take(/\b(?:in|after) (\d+|an?|one|two|three|half an?) (minutes?|mins?|hours?|hrs?)\b/, m => {
     const n = m[1].startsWith('half') ? 0.5 : num(m[1]);
     const d = new Date(now.getTime() + (/^h/.test(m[2]) ? n * 60 : n) * 60000);
     date = isoDate(d); time = isoNow(d).slice(11);
@@ -113,9 +113,10 @@ export function parseCommand(raw: string, now = new Date()): Command {
     const title = cap(clean(m[2]));
     return { type: 'start', title, tags: guessTags(title) };
   }
-  // Status changes
-  m = t.match(/^(?:mark |set )?(.+?) (?:as |is )?(done|complete|completed|finished)$/) || t.match(/^(?:i )?(?:done|finished|completed|complete)(?: with)? (.+)$/);
-  if (m) return { type: 'status', name: clean(m[1]), status: 'done' };
+  // Status changes (not "do B after A is done": that is a chained task, not a status change)
+  const chained = /\s(?:after|once|when)\s/.test(t) && !/^(?:mark|set)\s/.test(t);
+  if (!chained) m = t.match(/^(?:mark |set )?(.+?) (?:as |is )?(done|complete|completed|finished)$/) || t.match(/^(?:i )?(?:done|finished|completed|complete)(?: with)? (.+)$/);
+  if (m && !chained) return { type: 'status', name: clean(m[1]), status: 'done' };
   m = t.match(/^(?:block|blocked|pause) (.+)$/) || t.match(/^(.+?) (?:is )?blocked$/);
   if (m) return { type: 'status', name: clean(m[1]), status: 'blocked' };
   m = t.match(/^(?:unblock|resume|reopen) (.+)$/);

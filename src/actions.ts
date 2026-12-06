@@ -1,6 +1,6 @@
 // Runs a parsed command against the local DB. Everything here works offline.
 import * as Location from 'expo-location';
-import { addItem, findOpen, logEvent, setStatus, startTimer, stopTimer, updateItem } from './db';
+import { addItem, findOpen, Item, logEvent, setStatus, startTimer, stopTimer, updateItem } from './db';
 import { Command } from './parse';
 import { syncNow } from './sync';
 import { duration } from './time';
@@ -51,12 +51,19 @@ function runInner(c: Command): string {
     case 'add': {
       const at = c.date ? (c.time ? `${c.date}T${c.time}` : c.date) : null;
       const timed = c.kind === 'event' || c.kind === 'reminder';
+      // "B after A" / "B once A is done": chain it when A is an existing open item.
+      let title = c.title, after: Item | null = null;
+      const m = title.match(/^(.+?)\s+(?:after|once|when)\s+(?:i\s+)?(?:finish(?:ing)?|fix(?:ing)?|complete|completing|am done with|done with|the)?\s*(?:the\s+)?(.+?)(?:\s+is\s+(?:done|finished|complete|fixed))?$/i);
+      if (m && c.kind === 'task') {
+        after = findOpen(m[2]);
+        if (after) title = m[1];
+      }
       addItem({
-        title: c.title, kind: c.kind, priority: c.priority, tags: c.tags,
+        title, kind: c.kind, priority: c.priority, tags: c.tags, afterUid: after?.uid ?? null,
         due: timed ? null : at, start: timed ? at : null, durationMin: c.durationMin,
         remindBeforeMin: c.time ? c.remindBeforeMin : null,
       });
-      return `Added ${c.kind}: ${c.title}`;
+      return after ? `Added ${title} · after ${after.title}` : `Added ${c.kind}: ${title}`;
     }
   }
 }

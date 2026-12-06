@@ -2,7 +2,7 @@
 // notification, and "answer ready" when the laptop agent replies.
 import { Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
-import { Item, logEvent, running, upcomingReminders } from './db';
+import { Item, logEvent, onUnlock, running, upcomingReminders } from './db';
 import { parseLocal, when } from './time';
 
 Notifications.setNotificationHandler({
@@ -19,6 +19,16 @@ export async function setupNotifications() {
   }
   await Notifications.requestPermissionsAsync();
 }
+
+// Finishing a step of a chain announces the next one.
+onUnlock(items => {
+  for (const i of items) {
+    Notifications.scheduleNotificationAsync({
+      content: { title: `➡️ Next in chain: ${i.title}`, body: 'The previous step is done.' },
+      trigger: { channelId: 'reminders' },
+    }).catch(() => {});
+  }
+});
 
 let lastKey = '';
 export async function refreshNotifications() {

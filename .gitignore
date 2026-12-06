@@ -39,3 +39,7 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# local assistant files
+CLAUDE.md
+.claude/

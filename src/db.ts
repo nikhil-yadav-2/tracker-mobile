@@ -98,7 +98,8 @@ export function updateItem(uid: string, fields: Partial<Item>) {
   if (!cur) return;
   const next = { ...fields, updated: isoNow(), mtime: Math.max(Date.now(), cur.mtime + 1), dirty: 1 } as Partial<Item>;
   if ('remind_at' in fields) next.reminded = 0;
-  upsertRaw({ ...next, uid });
+  // Write the full row: SQLite checks NOT NULL columns (title) on the INSERT part of an upsert.
+  upsertRaw({ ...cur, ...next, uid });
   bump();
 }
 

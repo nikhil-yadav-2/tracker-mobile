@@ -114,10 +114,11 @@ export function Chat({ listenToken, typeToken }: { listenToken: number; typeToke
   const scroll = useRef<ScrollViewInstance>(null);
   const input = useRef<TextInputInstance>(null);
   const submit = (q: string) => { if (!q.trim()) return; send(q.trim()); setText(''); syncNow(); };
-  const voice = useVoice(submit);
+  // Voice fills the message box (live); you review it and press send.
+  const voice = useVoice(setText);
 
   // Mic/+ buttons on other tabs open the chat and start listening / typing.
-  useEffect(() => { if (listenToken) voice.start(); }, [listenToken]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (listenToken) voice.start(text); }, [listenToken]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (typeToken) setTimeout(() => input.current?.focus(), 200); }, [typeToken]);
 
   const online = sync.status === 'ok' || sync.status === 'syncing';
@@ -150,7 +151,7 @@ export function Chat({ listenToken, typeToken }: { listenToken: number; typeToke
           {voice.listening ? (
             <>
               <View style={[s.recDot, { backgroundColor: t.bad }]} />
-              <Text style={{ color: t.fg, flex: 1, fontSize: 15 }} numberOfLines={3}>{voice.partial || 'Listening… speak now'}</Text>
+              <Text style={{ color: t.fg, flex: 1, fontSize: 15 }}>Listening… tap stop when you finish</Text>
               <Pressable onPress={voice.cancel} hitSlop={10}><Text style={{ color: t.mut }}>Cancel</Text></Pressable>
             </>
           ) : (
@@ -166,9 +167,14 @@ export function Chat({ listenToken, typeToken }: { listenToken: number; typeToke
         <TextInput ref={input} value={text} onChangeText={setText} placeholder="Message" placeholderTextColor={t.mut}
           onSubmitEditing={() => submit(text)} returnKeyType="send" multiline blurOnSubmit
           style={[s.input, { backgroundColor: t.card, borderColor: t.line, color: t.fg }]} />
-        <Pressable onPress={text.trim() ? () => submit(text) : voice.listening ? voice.stop : voice.start}
+        {!voice.listening && !!text.trim() && (
+          <Pressable onPress={() => voice.start(text)} style={[s.btn, { backgroundColor: t.card, borderColor: t.line, borderWidth: StyleSheet.hairlineWidth }]}>
+            <Ionicons name="mic" size={22} color={t.fg} />
+          </Pressable>
+        )}
+        <Pressable onPress={voice.listening ? voice.stop : text.trim() ? () => submit(text) : () => voice.start(text)}
           style={[s.btn, { backgroundColor: voice.listening ? t.bad : t.acc }]}>
-          <Ionicons name={text.trim() ? 'arrow-up' : voice.listening ? 'stop' : 'mic'} size={22} color={t.onAcc} />
+          <Ionicons name={voice.listening ? 'stop' : text.trim() ? 'arrow-up' : 'mic'} size={22} color={t.onAcc} />
         </Pressable>
       </View>
     </KeyboardAvoidingView>

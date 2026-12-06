@@ -5,7 +5,8 @@ export const isoDate = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth(
 export const isoTime = (d = new Date()) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 export const isoNow = (d = new Date()) => `${isoDate(d)}T${isoTime(d)}`;
 
-export function parseLocal(s: string): Date {
+export function parseLocal(s: string | null | undefined): Date {
+  if (!s) return new Date(NaN);
   const [d, t = '00:00'] = s.split('T');
   const [y, m, day] = d.split('-').map(Number);
   const [h, min] = t.split(':').map(Number);
@@ -13,7 +14,8 @@ export function parseLocal(s: string): Date {
 }
 
 export const addMinutes = (s: string, min: number) => isoNow(new Date(parseLocal(s).getTime() + min * 60000));
-export const minutesBetween = (a: string, b: string) => Math.max(0, Math.round((parseLocal(b).getTime() - parseLocal(a).getTime()) / 60000));
+export const minutesBetween = (a: string | null | undefined, b: string | null | undefined) =>
+  Math.max(0, Math.round((parseLocal(b).getTime() - parseLocal(a).getTime()) / 60000)) || 0;
 
 export function dayLabel(date: string): string {
   const today = isoDate();

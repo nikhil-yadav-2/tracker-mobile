@@ -4,6 +4,7 @@ import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { Chat } from './src/Chat';
+import { CrashBoundary, installCrashHandler } from './src/crash';
 import { Toast } from './src/components';
 import { setupNotifications } from './src/notify';
 import { Settings, Tasks, Time, Today } from './src/screens';
@@ -19,8 +20,10 @@ const TABS = [
 ] as const;
 type Tab = (typeof TABS)[number][0];
 
+installCrashHandler();
+
 export default function App() {
-  return <SafeAreaProvider><Shell /></SafeAreaProvider>;
+  return <SafeAreaProvider><CrashBoundary><Shell /></CrashBoundary></SafeAreaProvider>;
 }
 
 function Shell() {

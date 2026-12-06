@@ -2,7 +2,7 @@
 // notification, and "answer ready" when the laptop agent replies.
 import { Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
-import { Item, running, upcomingReminders } from './db';
+import { Item, logEvent, running, upcomingReminders } from './db';
 import { parseLocal, when } from './time';
 
 Notifications.setNotificationHandler({
@@ -30,13 +30,22 @@ export async function refreshNotifications() {
     const scheduled = await Notifications.getAllScheduledNotificationsAsync();
     await Promise.all(scheduled.filter(n => n.identifier.startsWith('rem-'))
       .map(n => Notifications.cancelScheduledNotificationAsync(n.identifier)));
+    let failed = false;
     for (const r of rem) {
-      await Notifications.scheduleNotificationAsync({
-        identifier: `rem-${r.uid}`,
-        content: { title: `⏰ ${r.title}`, body: [r.kind, when(r.start || r.due)].filter(Boolean).join(' · ') },
-        trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: parseLocal(r.remind_at!), channelId: 'reminders' },
-      });
+      const date = parseLocal(r.remind_at);
+      if (isNaN(date.getTime()) || date.getTime() <= Date.now()) continue; // bad or just-passed time
+      try {
+        await Notifications.scheduleNotificationAsync({
+          identifier: `rem-${r.uid}`,
+          content: { title: `⏰ ${r.title}`, body: [r.kind, when(r.start || r.due)].filter(Boolean).join(' · ') },
+          trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date, channelId: 'reminders' },
+        });
+      } catch (e: any) {
+        failed = true; // one bad reminder must not block the others
+        logEvent('notify_error', { uid: r.uid, remind_at: r.remind_at, error: e?.message });
+      }
     }
+    if (failed) lastKey = ''; // retry on the next refresh
   }
   // Ongoing timer notification.
   const t = running();

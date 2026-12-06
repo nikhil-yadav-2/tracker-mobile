@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Alert, Pressable, StyleSheet, Text, TextInput, TextStyle, View, ViewStyle } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { addItem, chainOf, getVersion, Item, parseMeta, removeItem, setStatus, startTimer, subscribe, trackedMin, updateItem, waitingOn } from './db';
+import { addItem, chainOf, getVersion, Item, onUnlock, parseMeta, removeItem, setStatus, startTimer, subscribe, trackedMin, updateItem, waitingOn } from './db';
 import { duration, minutesBetween, isoNow, when } from './time';
 import { priorityColor, tagColor, useTheme } from './theme';
 
@@ -24,6 +24,8 @@ export function useNow(ms = 30000) {
 
 let toastFn: (msg: string) => void = () => {};
 export const toast = (msg: string) => toastFn(msg);
+// Finishing a chain step: a quiet in-app hint, not a notification.
+onUnlock(items => toast(`Next up: ${items.map(i => i.title).join(', ')}`));
 
 export function Toast() {
   const t = useTheme();

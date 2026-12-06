@@ -1,7 +1,7 @@
 // Two-way sync with the laptop server (POST /api/tools/sync). Phone works offline; this runs whenever possible.
 import { AppState } from 'react-native';
 import { bump, db, dropLogs, getItem, Item, kvGet, kvSet, logEvent, onLocalWrite, pendingLogs, upsertRaw } from './db';
-import { notifyAnswer, refreshNotifications } from './notify';
+import { refreshNotifications } from './notify';
 
 export type SyncState = { status: 'idle' | 'syncing' | 'ok' | 'offline' | 'nourl'; at: number | null; error?: string };
 let state: SyncState = { status: kvGet('server') ? 'idle' : 'nourl', at: Number(kvGet('lastSyncAt')) || null };
@@ -51,7 +51,6 @@ async function doSync() {
     let since = Number(kvGet('seq') || 0);
     const dirty = db.getAllSync<Item>('SELECT * FROM items WHERE dirty=1');
     const wire = dirty.map(({ dirty: _d, ...r }) => ({ ...r, meta: safeJson(r.meta) }));
-    const answered: Item[] = [];
     if (state.status === 'offline') logEvent('sync_recovering', { pending: dirty.length });
     const logs = pendingLogs();
     for (let first = true; ; first = false) {
@@ -61,7 +60,6 @@ async function doSync() {
         for (const c of res.changes) {
           const local = getItem(c.uid);
           if (local && local.mtime >= c.mtime) continue;
-          if (c.kind === 'ask' && c.status === 'done' && local && local.status !== 'done') answered.push(c);
           upsertRaw({ ...c, meta: typeof c.meta === 'string' ? c.meta : JSON.stringify(c.meta ?? {}), dirty: 0 });
         }
         if (first) for (const d of dirty) db.runSync('UPDATE items SET dirty=0 WHERE uid=? AND mtime=?', d.uid, d.mtime);
@@ -74,7 +72,6 @@ async function doSync() {
     kvSet('lastSyncAt', String(at));
     setState({ status: 'ok', at });
     bump(false);
-    answered.forEach(notifyAnswer);
   } catch (e: any) {
     if (state.status !== 'offline' || state.error !== e.message) logEvent('sync_error', { error: e.message, server: getServer() });
     setState({ status: 'offline', at: state.at, error: e.message });

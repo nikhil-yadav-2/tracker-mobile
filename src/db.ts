@@ -200,6 +200,11 @@ export const asks = () => db.getAllSync<Item>(`SELECT * FROM items WHERE ${LIVE}
 export const upcomingReminders = () => db.getAllSync<Item>(
   `SELECT * FROM items WHERE ${LIVE} AND remind_at > ? AND reminded=0 AND status NOT IN ('done','skipped') ORDER BY remind_at LIMIT 60`, isoNow());
 
+/** Open tasks with a deadline and no reminder of their own (they get a deadline alert). */
+export const upcomingDeadlines = () => db.getAllSync<Item>(
+  `SELECT * FROM items WHERE ${LIVE} AND kind IN ('task','note') AND due IS NOT NULL AND remind_at IS NULL
+   AND status NOT IN ('done','skipped') AND substr(due,1,10) >= ? ORDER BY due LIMIT 60`, isoDate());
+
 /** Find an open item by spoken name ("done call mom"). Best effort: all words must match. */
 export function findOpen(name: string): Item | null {
   const words = name.toLowerCase().split(/\s+/).filter(w => w.length > 1);
